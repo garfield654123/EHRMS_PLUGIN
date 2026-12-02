@@ -16,6 +16,7 @@ from difflib import SequenceMatcher
 
 import memory_db as db
 import pathnorm
+import product as pd
 
 KINDS = ("System", "Engineer")
 RECALL_THRESHOLD = 0.30   # 檢索：低於此分不回傳
@@ -67,8 +68,10 @@ def active_rows(rows=None):
                 superseded.add(int(x))
             except (TypeError, ValueError):
                 pass
+    # 這張表是 EHRMS 1.0 的團隊記憶；誤寫進來的 MAX 記憶不回傳，MAX 的知識在 max-knowledge
     return [r for r in rows
-            if r["review"] != "rejected" and r["id"] not in superseded]
+            if r["review"] != "rejected" and r["id"] not in superseded
+            and r.get("product") != pd.MAX]
 
 
 # ── 檢索評分 ─────────────────────────────────────────────────
@@ -200,6 +203,9 @@ def remember(kind, topic, content, keywords="", func_path="", entry_path="",
         return "⚠️ topic 與 content 為必填。"
     if kind == "Engineer" and not entry_path:
         return "⚠️ Engineer 記憶必須提供 entry_path（程式入口）。"
+    if pd.of_ref(ref_key) == pd.MAX:
+        return (f"⚠️ {str(ref_key).strip()} 是 MAX 的單，未寫入。團隊記憶（HRMS_MEMORY）只放 EHRMS 1.0 的知識；"
+                "MAX 已確認的知識請寫 max-knowledge（max_remember），過程與未確認的結論用 note_log。")
     if entry_path:
         entry_path, err = pathnorm.normalize(entry_path)
         if err:
@@ -255,7 +261,7 @@ def remember(kind, topic, content, keywords="", func_path="", entry_path="",
         new_id = db.insert_memory(
             kind, topic, content, keywords, func_path, entry_path, entry_method,
             supersedes_id=sup_ids[0] if sup_ids else None,
-            ref_key=ref_key, source=source, meta=meta)
+            ref_key=ref_key, source=source, meta=meta, product=pd.EHRMS1)
     except Exception as e:
         return (f"⚠️ 記憶寫入失敗：{e}\n"
                 f"請確認 HRMS_MEMORY 資料表已建立，且帳號有 INSERT 權限。")

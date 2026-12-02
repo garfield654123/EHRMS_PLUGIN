@@ -9,8 +9,6 @@ MAX 的專案代碼剛好叫 EHRMS，所以 1.0 的代碼寫成 EHRMS1，避免�
 有 Jira 單號時由單號前綴決定產品（不能填錯）；沒有單號時寫入端必須明確帶 product。
 欄位由 hrms_product_patch.sql 加上；補丁還沒套用時照常寫入，只是不記錄產品。
 """
-import memory_db as db
-
 EHRMS1, MAX = "EHRMS1", "MAX"
 PRODUCTS = (EHRMS1, MAX)
 PROJECTS = {"EHRMSONE": EHRMS1, "EHRMS": MAX}
@@ -41,8 +39,16 @@ def resolve(product, ref_key):
                   "判斷不出這次處理的是哪個產品就先問使用者，不要猜。")
 
 
+def of_row(column_value, ref_key):
+    """一筆既有資料的產品：欄位有值就用欄位，否則看單號前綴，都沒有就當作 EHRMS 1.0
+    （這些資料表原本就是 1.0 的；補丁套用前也靠這個判斷）。"""
+    value = str(column_value or "").strip().upper()
+    return value if value in PRODUCTS else (of_ref(ref_key) or EHRMS1)
+
+
 def has_column(table):
     """資料表有沒有 PRODUCT 欄位（每個行程查一次）。查詢失敗當作沒有，不擋寫入。"""
+    import memory_db as db   # 用到時才載入：memory_db 也會用這個模組
     name = table.split(".")[-1]
     if name not in _has_column:
         try:

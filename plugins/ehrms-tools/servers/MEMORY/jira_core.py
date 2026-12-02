@@ -16,6 +16,7 @@ import jira_db as db
 import memory_core as mc
 import memory_db as mdb
 import pathnorm
+import product as pd
 
 KINDS = ("Crisis", "Story")
 DEFAULT_PROJECT = "EHRMSONE"
@@ -155,6 +156,9 @@ def lookup(query, kind=None, top_k=5):
     scored = []
     for r in rows:
         if kind and r["kind"] != kind:
+            continue
+        # 相似案件只比 EHRMS 1.0 的單；MAX 的結案紀錄要用完整單號（EHRMS-XXXXX）精確查
+        if r.get("product") == pd.MAX:
             continue
         # 借用 memory_core 的評分器：title 當 topic、根因＋解法當 content
         text_row = {"topic": r["title"],

@@ -101,12 +101,14 @@ def load_all():
     hit = _cache.get("all")
     if hit and now - hit[0] < _CACHE_TTL:
         return hit[1]
+    import product as pd   # 產品欄位由 hrms_product_patch.sql 加上，套用前靠單號前綴判斷
+    extra = ",PRODUCT" if pd.has_column(T) else ""
     cur = _get_conn().cursor()
     rows = []
     for r in cur.execute(
             f"SELECT ID,MEM_TYPE,TOPIC,CONTENT,KEYWORDS,FUNC_PATH,ENTRY_PATH,ENTRY_METHOD,"
             f"SUPERSEDES_ID,REF_KEY,SOURCE,CREATED_BY,CREATED_AT,"
-            f"HIT_COUNT,LAST_HIT_AT,REVIEW_STATUS,META FROM {T}"):
+            f"HIT_COUNT,LAST_HIT_AT,REVIEW_STATUS,META{extra} FROM {T}"):
         try:
             meta = json.loads(r[16]) if r[16] else {}
         except Exception:
@@ -120,6 +122,7 @@ def load_all():
             "created_at": str(r[12])[:10],
             "hits": r[13], "last_hit": str(r[14])[:10] if r[14] else "",
             "review": r[15] or "pending", "meta": meta,
+            "product": pd.of_row(r[17] if len(r) > 17 else None, r[9]),
         })
     _cache["all"] = (now, rows)
     return rows
@@ -127,21 +130,25 @@ def load_all():
 
 def insert_memory(mem_type, topic, content, keywords="", func_path="",
                   entry_path="", entry_method="", supersedes_id=None,
-                  ref_key="", source="", meta=None, created_by=None):
+                  ref_key="", source="", meta=None, created_by=None, product=None):
     """插入一筆記憶，回傳新 ID。
 
-    created_by 未給時用本機設定的身分（created_by_ai）；線上知識庫 MCP 會帶入伺服器確認過的使用者。"""
+    created_by 未給時用本機設定的身分（created_by_ai）；線上知識庫 MCP 會帶入伺服器確認過的使用者。
+    product 有給、且資料表已有 PRODUCT 欄位時才寫這一欄。"""
+    import product as pd
+    with_product = bool(product) and pd.has_column(T)
     cur = _get_conn().cursor()
     cur.execute(
         f"SET NOCOUNT ON; "
         f"INSERT INTO {T}(MEM_TYPE,TOPIC,CONTENT,KEYWORDS,FUNC_PATH,ENTRY_PATH,ENTRY_METHOD,"
-        f"SUPERSEDES_ID,REF_KEY,SOURCE,CREATED_BY,META)"
-        f" VALUES (?,?,?,?,?,?,?,?,?,?,?,?); "
+        f"SUPERSEDES_ID,REF_KEY,SOURCE,CREATED_BY,META{',PRODUCT' if with_product else ''})"
+        f" VALUES (?,?,?,?,?,?,?,?,?,?,?,?{',?' if with_product else ''}); "
         f"SELECT CAST(SCOPE_IDENTITY() AS INT)",
         (mem_type, topic, content, keywords or None, func_path or None,
          entry_path or None, entry_method or None, supersedes_id,
          ref_key or None, source or None, created_by or created_by_ai(),
-         json.dumps(meta, ensure_ascii=False) if meta else None))
+         json.dumps(meta, ensure_ascii=False) if meta else None)
+        + ((product,) if with_product else ()))
     new_id = cur.fetchone()[0]
     invalidate_cache()
     return new_id

@@ -12,7 +12,11 @@
 | 資料表 | `servers/MEMORY/hrms_product_patch.sql`：`HRMS_MEMORY_NOTE`、`HRMS_MEMORY`、`HRMS_JIRA` 加 `PRODUCT` 欄位並回填。**須由有 ALTER 權限的帳號執行**；套用前 `note_log` 照常寫入，只是不記錄產品 |
 | `context.md`、`crisis-triage` | 加上「先判斷產品」：知識來源都是 EHRMS 1.0 的，MAX 查 `max-knowledge`；MAX 已確認的知識不寫 `remember` 等工具 |
 
-尚未做：`remember`、`jira_log` 寫入帶產品；`recall`、`jira_lookup` 依產品過濾；線上知識庫（KB_ONLINE）的 `kb_note`、`kb_search` 同步規則；開單 skill。
+| `remember` | 單號是 `EHRMS-`（MAX）時退回，提示改寫 `max-knowledge`；其餘寫入時產品標 `EHRMS1` |
+| `recall` | 不回傳產品為 MAX 的記憶（欄位有值看欄位，否則看單號前綴） |
+| `jira_log`、`jira_lookup` | 寫入時產品由單號前綴決定；相似案件只比 EHRMS 1.0 的單，MAX 的紀錄要用完整單號精確查 |
+
+尚未做：線上知識庫（KB_ONLINE）的 `kb_note`、`kb_search` 同步規則；開單 skill。
 
 EHRMS 開發工具包，整合 **JIRA MCP**、**DB MCP**、**ehrms-memory 團隊共用記憶** 及 **MCP 設定管理 Skill**。
 
