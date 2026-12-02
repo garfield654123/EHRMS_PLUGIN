@@ -383,6 +383,7 @@ class JiraClient:
 
         return {
             "key": issue.get("key"),
+            "product": self.product_of(issue.get("key")),
             "summary": fields.get("summary", ""),
             "status": (fields.get("status") or {}).get("name", ""),
             "assignee": (fields.get("assignee") or {}).get("displayName", ""),
@@ -453,6 +454,8 @@ class JiraClient:
         issue = await self.get_issue(issue_key, fields=fetch, plain_text=False)
         data = self._simplify_issue(issue, extra_fields=extra,
                                     desc_limit=self.MAX_FULL_DESC_CHARS)
+
+        data["product"] = self.product_of(issue.get("key"))
 
         f = issue.get("fields", {})
         for cid, alias in self.ISSUE_CUSTOM_FIELDS.items():
@@ -883,6 +886,309 @@ class JiraClient:
                                    params={"query": username, "maxResults": 10})
             return [slim(u) for u in users]
         return slim(await self.get("myself"))
+
+    # ── 產品區分：EHRMS 1.0 與 MAX 用不同的 Jira 專案 ─────────────────
+    # 知識庫的 PRODUCT 欄位用同一組代碼；MAX 的專案代碼剛好叫 EHRMS，所以 1.0 的代碼寫成 EHRMS1
+    PRODUCT_PROJECTS = {"EHRMSONE": "EHRMS1", "EHRMS": "MAX"}
+    PRODUCT_NAMES = {"EHRMS1": "EHRMS 1.0", "MAX": "EHRMS MAX"}
+
+    @classmethod
+    def product_of(cls, key_or_project: Optional[str]) -> Optional[str]:
+        """由單號（EHRMSONE-123）或專案代碼判斷產品；不是這兩個專案回 None。"""
+        project = (key_or_project or "").strip().upper().split("-", 1)[0]
+        return cls.PRODUCT_PROJECTS.get(project)
+
+    def _site_url(self) -> str:
+        return self.base_url.split("/rest/", 1)[0]
+
+    def _check_project(self, project: str) -> str:
+        project = (project or "").strip().upper()
+        if project not in self.PRODUCT_PROJECTS:
+            raise ValueError(
+                f"project 只接受 {'、'.join(self.PRODUCT_PROJECTS)}"
+                "（EHRMSONE＝EHRMS 1.0，EHRMS＝MAX），沒有預設值；"
+                f"收到「{project}」，未建立任何單")
+        return project
+
+    # ── 開單欄位定義（唯讀）────────────────────────────────────
+    MAX_CREATE_OPTIONS = 60   # 單一欄位最多列出的選項數
+    # 這些欄位由工具本身或 Jira 處理，不算「還要另外填」的必填欄位
+    _CREATE_BUILTIN = {"project", "issuetype", "summary", "reporter"}
+
+    @staticmethod
+    def _field_id(f: dict[str, Any]) -> str:
+        return str(f.get("fieldId") or f.get("key") or "")
+
+    async def _create_issue_types(self, project: str) -> list[dict[str, Any]]:
+        data = await self.get(f"issue/createmeta/{project}/issuetypes",
+                              params={"maxResults": 100})
+        return data.get("issueTypes") or data.get("values") or []
+
+    async def _create_field_meta(self, project: str,
+                                 issue_type: str) -> tuple[str, list[dict[str, Any]]]:
+        """回傳（單別的正式名稱, 欄位定義清單）。找不到單別時列出可用的單別。"""
+        types = await self._create_issue_types(project)
+        want = (issue_type or "").strip().lower()
+        hit = next((t for t in types if (t.get("name") or "").lower() == want), None)
+        if not hit:
+            names = [t.get("name") for t in types]
+            raise ValueError(f"專案 {project} 沒有單別「{issue_type}」，可用的單別：{names}")
+        fields: list[dict[str, Any]] = []
+        start = 0
+        while True:
+            page = await self.get(
+                f"issue/createmeta/{project}/issuetypes/{hit['id']}",
+                params={"startAt": start, "maxResults": 100})
+            batch = page.get("fields") or page.get("values") or []
+            fields.extend(batch)
+            start += len(batch)
+            if not batch or start >= int(page.get("total") or 0):
+                break
+        return hit.get("name", issue_type), fields
+
+    @staticmethod
+    def _option_label(opt: dict[str, Any]) -> str:
+        return str(opt.get("value") or opt.get("name") or opt.get("label") or opt.get("id") or "")
+
+    def _describe_create_field(self, f: dict[str, Any]) -> dict[str, Any]:
+        schema = f.get("schema") or {}
+        ftype = schema.get("type")
+        if schema.get("items"):
+            ftype = f"{ftype}<{schema.get('items')}>"
+        out: dict[str, Any] = {
+            "id": self._field_id(f),
+            "name": f.get("name"),
+            "required": bool(f.get("required")),
+            "type": ftype,
+        }
+        if f.get("hasDefaultValue"):
+            out["has_default"] = True
+        opts = f.get("allowedValues")
+        if opts:
+            labels = [self._option_label(o) for o in opts]
+            out["options"] = labels[:self.MAX_CREATE_OPTIONS]
+            if len(labels) > self.MAX_CREATE_OPTIONS:
+                out["options_note"] = (
+                    f"共 {len(labels)} 個選項，只列前 {self.MAX_CREATE_OPTIONS} 個；"
+                    "帶 query 與 option_query 可搜尋其餘選項")
+        return out
+
+    async def get_create_fields(self, project: str, issue_type: Optional[str] = None,
+                                query: Optional[str] = None,
+                                option_query: Optional[str] = None) -> dict[str, Any]:
+        """
+        查某專案開單時有哪些單別，或某單別有哪些欄位（必填、型別、選項）。唯讀。
+
+        Args:
+            project: EHRMSONE 或 EHRMS
+            issue_type: 單別名稱；不填只回傳可用的單別
+            query: 欄位名稱或 id 的關鍵字；填了才列出符合的欄位（含選填）
+            option_query: 搭配 query，在符合欄位的選項中再用關鍵字找（選項很多時用，例如客戶名稱）
+        """
+        project = self._check_project(project)
+        if not (issue_type or "").strip():
+            types = await self._create_issue_types(project)
+            return {
+                "project": project, "product": self.product_of(project),
+                "issue_types": [t.get("name") for t in types if not t.get("subtask")],
+                "note": "帶 issue_type 再查一次可取得該單別的欄位定義",
+            }
+        type_name, fields = await self._create_field_meta(project, issue_type)
+        required = [f for f in fields if f.get("required")]
+        result: dict[str, Any] = {
+            "project": project, "product": self.product_of(project),
+            "issue_type": type_name,
+            "required_fields": [self._describe_create_field(f) for f in required],
+            "optional_field_count": len(fields) - len(required),
+        }
+        q = (query or "").strip().lower()
+        if not q:
+            result["note"] = "選填欄位很多，帶 query（欄位名稱或 id 關鍵字）才列出"
+            return result
+        hits = [f for f in fields
+                if q in (f.get("name") or "").lower() or q in self._field_id(f).lower()]
+        oq = (option_query or "").strip().lower()
+        described = []
+        for f in hits[:20]:
+            d = self._describe_create_field(f)
+            if oq and f.get("allowedValues"):
+                matched = [self._option_label(o) for o in f["allowedValues"]
+                           if oq in self._option_label(o).lower()]
+                d["options"] = matched[:self.MAX_CREATE_OPTIONS]
+                d["options_note"] = f"選項中符合「{option_query}」的有 {len(matched)} 個"
+            described.append(d)
+        result["matched_fields"] = described
+        return result
+
+    # ── 寫入：開單 ────────────────────────────────────────────
+    def _match_option(self, f: dict[str, Any], value: Any) -> dict[str, Any]:
+        """把選項文字或 id 對到 Jira 的選項，回傳 {"id": ...}；對不到或對到多個都不送出。"""
+        opts = f.get("allowedValues") or []
+        if isinstance(value, dict):
+            value = value.get("id") or value.get("value") or value.get("name") or ""
+        text = str(value).strip()
+        exact = [o for o in opts
+                 if str(o.get("id")) == text or self._option_label(o).lower() == text.lower()]
+        hits = exact or [o for o in opts if text and text.lower() in self._option_label(o).lower()]
+        if len(hits) == 1:
+            return {"id": str(hits[0]["id"])}
+        name = f.get("name")
+        if not hits:
+            raise ValueError(f"欄位「{name}」沒有選項「{text}」，未建立任何單；"
+                             "可用 get_create_fields 帶 query／option_query 查選項")
+        raise ValueError(
+            f"欄位「{name}」的「{text}」對到多個選項，未建立任何單，請寫完整："
+            f"{[self._option_label(o) for o in hits[:10]]}")
+
+    async def _create_field_value(self, f: dict[str, Any], value: Any) -> Any:
+        schema = f.get("schema") or {}
+        ftype, items = schema.get("type"), schema.get("items")
+        custom = schema.get("custom") or ""
+        if f.get("allowedValues"):
+            if ftype == "array":
+                values = value if isinstance(value, list) else [value]
+                return [self._match_option(f, v) for v in values]
+            return self._match_option(f, value)
+        if ftype == "user":
+            account_id = await self._resolve_assignee(str(value))
+            return {"accountId": account_id} if account_id else None
+        if ftype == "array" and items == "string":
+            return self._clean_names(value if isinstance(value, list) else [value], "標籤")
+        if ftype == "string" and (custom.endswith(":textarea")
+                                  or schema.get("system") in ("description", "environment")):
+            return self._text_to_adf(str(value))
+        return value
+
+    async def create_issue(self, project: str, issue_type: str, summary: str,
+                           description: str = "",
+                           labels: Optional[list[str]] = None,
+                           fields: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        """
+        建立一張 Issue。送出前用 Jira 的開單欄位定義檢查：欄位是否存在、選項是否有效、
+        必填是否齊全；任何一項不通過都不會建立。
+
+        Args:
+            project: EHRMSONE（EHRMS 1.0）或 EHRMS（MAX），必填、沒有預設值
+            issue_type: 單別名稱，例如 "Crisis - Level C"
+            summary: 標題
+            description: 描述（純文字，自動轉 ADF）
+            labels: 標籤（不可含空白）
+            fields: 其他欄位。鍵可用欄位 id（customfield_12722、priority、components）
+                    或欄位顯示名稱；值填選項文字或 id，多選欄位填清單
+        """
+        project = self._check_project(project)
+        summary = " ".join((summary or "").split())
+        if not summary:
+            raise ValueError("summary（標題）不可為空，未建立任何單")
+        if not (issue_type or "").strip():
+            raise ValueError("issue_type（單別）不可為空，未建立任何單")
+        type_name, meta = await self._create_field_meta(project, issue_type)
+        by_id = {self._field_id(f): f for f in meta}
+        by_name = {(f.get("name") or "").strip().lower(): f for f in meta}
+
+        payload: dict[str, Any] = {
+            "project": {"key": project},
+            "issuetype": {"name": type_name},
+            "summary": summary,
+        }
+        if (description or "").strip():
+            payload["description"] = self._text_to_adf(description)
+        clean_labels = self._clean_names(labels, "標籤")
+        if clean_labels:
+            if "labels" not in by_id:
+                raise ValueError(
+                    f"專案 {project} 的「{type_name}」開單畫面沒有標籤欄位，未建立任何單；"
+                    "請開單後再用 update_issue_fields 加標籤")
+            payload["labels"] = clean_labels
+
+        for key, value in (fields or {}).items():
+            if value is None or value == "" or value == []:
+                continue
+            f = by_id.get(str(key)) or by_name.get(str(key).strip().lower())
+            if not f:
+                raise ValueError(
+                    f"專案 {project} 的「{type_name}」沒有欄位「{key}」，未建立任何單；"
+                    "可用 get_create_fields 帶 query 查欄位")
+            fid = self._field_id(f)
+            if fid in ("project", "issuetype", "summary", "description", "labels"):
+                raise ValueError(f"「{key}」請用同名的參數指定，不要放在 fields，未建立任何單")
+            payload[fid] = await self._create_field_value(f, value)
+
+        missing = [f.get("name") for f in meta
+                   if f.get("required") and not f.get("hasDefaultValue")
+                   and self._field_id(f) not in payload
+                   and self._field_id(f) not in self._CREATE_BUILTIN]
+        if missing:
+            raise ValueError(f"缺少必填欄位：{missing}，未建立任何單；"
+                             "可用 get_create_fields 查這些欄位的選項")
+
+        result = await self.post("issue", json_data={"fields": payload})
+        key = result.get("key", "")
+        return {
+            "key": key,
+            "url": f"{self._site_url()}/browse/{key}" if key else "",
+            "project": project,
+            "product": self.product_of(project),
+            "issue_type": type_name,
+            "summary": summary,
+            "labels": clean_labels,
+            "fields_set": sorted(k for k in payload
+                                 if k not in ("project", "issuetype", "summary")),
+        }
+
+    # ── 寫入：上傳附件 ─────────────────────────────────────────
+    MAX_ATTACH_FILES = 10
+    MAX_ATTACH_BYTES = 20 * 1024 * 1024   # 單檔上限（保險絲；Jira 站台另有自己的上限）
+
+    async def add_attachments(self, issue_key: str, file_paths: list[str]) -> dict[str, Any]:
+        """
+        把本機檔案上傳成 Issue 的附件（POST issue/{key}/attachments）。
+        先檢查全部檔案都存在、大小在上限內，有任何一個不通過就一個都不上傳。
+        """
+        paths = [str(p).strip() for p in (file_paths or []) if str(p).strip()]
+        if not paths:
+            raise ValueError("file_paths 不可為空，未上傳任何檔案")
+        if len(paths) > self.MAX_ATTACH_FILES:
+            raise ValueError(
+                f"一次最多上傳 {self.MAX_ATTACH_FILES} 個檔案（收到 {len(paths)} 個），未上傳任何檔案")
+        checked: list[tuple[str, str, int]] = []
+        for p in paths:
+            full = os.path.abspath(os.path.expanduser(p))
+            if not os.path.isfile(full):
+                raise ValueError(f"找不到檔案：{p}，未上傳任何檔案")
+            size = os.path.getsize(full)
+            if size == 0:
+                raise ValueError(f"檔案是空的：{p}，未上傳任何檔案")
+            if size > self.MAX_ATTACH_BYTES:
+                raise ValueError(
+                    f"檔案超過 {self.MAX_ATTACH_BYTES // 1024 // 1024} MB：{p}，未上傳任何檔案")
+            checked.append((full, os.path.basename(full), size))
+
+        url = f"{self.base_url}/issue/{issue_key}/attachments"
+        headers = {"Accept": "application/json", "X-Atlassian-Token": "no-check"}
+        timeout = httpx.Timeout(connect=5.0, read=120.0, write=120.0, pool=5.0)
+        uploaded: list[dict[str, Any]] = []
+        for full, name, size in checked:
+            with open(full, "rb") as fh:
+                content = fh.read()
+            done = [u["filename"] for u in uploaded]
+            try:
+                async with httpx.AsyncClient() as client:
+                    response = await client.post(
+                        url, auth=self.auth, headers=headers, timeout=timeout,
+                        files={"file": (name, content, "application/octet-stream")})
+            except httpx.TransportError as e:
+                raise ValueError(
+                    f"上傳「{name}」時無法連線到 Jira；已上傳 {done}。（原始錯誤：{e}）") from e
+            if response.status_code >= 400:
+                raise ValueError(
+                    f"上傳「{name}」失敗（HTTP {response.status_code}）："
+                    f"{response.text[:300]}；已上傳 {done}")
+            for item in response.json() or []:
+                uploaded.append({"filename": item.get("filename", name),
+                                 "size": item.get("size", size),
+                                 "id": item.get("id")})
+        return {"issue": issue_key, "product": self.product_of(issue_key), "uploaded": uploaded}
 
 # 全域客戶端實例
 jira_client = JiraClient()

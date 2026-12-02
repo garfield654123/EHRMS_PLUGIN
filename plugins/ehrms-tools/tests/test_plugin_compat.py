@@ -31,6 +31,7 @@ EXPECTED_TOOLS = {
         "get_attachment", "get_issue_changelog", "get_user_info",
         "list_custom_fields", "add_comment", "update_issue_fields",
         "list_transitions", "transition_issue", "add_worklog",
+        "get_create_fields", "create_issue", "add_attachments",
     },
     "ehrms-database": {
         "echo", "mssql_query", "mssql_test_connection", "search_tables",

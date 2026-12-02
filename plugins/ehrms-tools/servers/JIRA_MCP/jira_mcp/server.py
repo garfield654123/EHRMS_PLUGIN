@@ -393,6 +393,112 @@ async def list_tools() -> list[Tool]:
                 "required": ["issue_key", "time_spent"]
             }
         ),
+        Tool(
+            name="get_create_fields",
+            description=(
+                "查開單時的欄位定義（唯讀）。只帶 project 回傳該專案可用的單別；"
+                "再帶 issue_type 回傳該單別的必填欄位（含型別與選項）與選填欄位數量；"
+                "帶 query（欄位名稱或 id 關鍵字）才列出符合的欄位，"
+                "選項很多的欄位（如客戶名稱）再帶 option_query 搜尋選項。"
+                "project 只接受 EHRMSONE（EHRMS 1.0）或 EHRMS（MAX）。開單前先用這個確認必填欄位與選項。"
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "project": {
+                        "type": "string",
+                        "enum": ["EHRMSONE", "EHRMS"],
+                        "description": "Jira 專案：EHRMSONE＝EHRMS 1.0，EHRMS＝MAX"
+                    },
+                    "issue_type": {
+                        "type": "string",
+                        "description": "單別名稱，例如: \"Crisis - Level C\"；不填只回傳可用的單別"
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "欄位名稱或 id 的關鍵字（不分大小寫），例如「客戶」「customfield_12722」"
+                    },
+                    "option_query": {
+                        "type": "string",
+                        "description": "搭配 query：在符合欄位的選項裡再用關鍵字找，例如統編或公司名"
+                    }
+                },
+                "required": ["project"]
+            }
+        ),
+        Tool(
+            name="create_issue",
+            description=(
+                "【寫入】建立一張 Jira Issue（開單）。project 必填且沒有預設值："
+                "EHRMSONE＝EHRMS 1.0，EHRMS＝MAX；兩個產品的單不可開錯專案，判斷不出產品時先問使用者。"
+                "送出前會用 Jira 的開單欄位定義檢查欄位、選項與必填，任何一項不通過都不會建立。"
+                "⚠ 呼叫前必須先把「專案（產品）、單別、標題、描述、標籤、其他欄位」完整列給使用者，"
+                "取得使用者明確同意後才可呼叫；不可自行決定開單，也不可在使用者未確認時呼叫。"
+                "建議先用 search_issues 查有沒有相同客戶與問題的未結案單，避免重複開單。"
+                "回傳新單的單號、網址與產品；附件請在開單後用 add_attachments 上傳。"
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "project": {
+                        "type": "string",
+                        "enum": ["EHRMSONE", "EHRMS"],
+                        "description": "Jira 專案：EHRMSONE＝EHRMS 1.0，EHRMS＝MAX（必填，沒有預設值）"
+                    },
+                    "issue_type": {
+                        "type": "string",
+                        "description": "單別名稱，例如: \"Crisis - Level C\"；可用 get_create_fields 查"
+                    },
+                    "summary": {
+                        "type": "string",
+                        "description": "標題，維運單慣例是【客戶簡稱】加問題簡述"
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "描述（純文字，自動轉成 Jira 格式）"
+                    },
+                    "labels": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "標籤（不可含空白）"
+                    },
+                    "fields": {
+                        "type": "object",
+                        "description": (
+                            "其他欄位。鍵用欄位 id（如 priority、components、customfield_12722）或欄位顯示名稱；"
+                            "值填選項文字或選項 id，多選欄位填清單。"
+                            "例：{\"priority\": \"Medium\", \"components\": [\"FAE\"]}"
+                        )
+                    }
+                },
+                "required": ["project", "issue_type", "summary"]
+            }
+        ),
+        Tool(
+            name="add_attachments",
+            description=(
+                "【寫入】把本機檔案上傳成 Issue 的附件（圖片、Excel、信件檔等），一次最多 10 個、單檔 20 MB 以內。"
+                "只接受本機檔案路徑；信件附件要先下載到本機再上傳。"
+                "全部檔案先檢查，有任何一個不存在或超過上限就一個都不上傳。"
+                "⚠ 呼叫前必須先把「單號與每個檔案的檔名」列給使用者，取得使用者明確同意後才可呼叫；"
+                "不可上傳使用者沒有指定的檔案。"
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "issue_key": {
+                        "type": "string",
+                        "description": "Issue 的 Key，例如: PROJ-123"
+                    },
+                    "file_paths": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "本機檔案的完整路徑清單"
+                    }
+                },
+                "required": ["issue_key", "file_paths"]
+            }
+        ),
     ]
 
 
@@ -599,6 +705,39 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
                 time_spent=arguments.get("time_spent", ""),
                 started=arguments.get("started"),
                 comment=arguments.get("comment"))
+            return [TextContent(
+                type="text",
+                text=json.dumps(result, indent=2, ensure_ascii=False)
+            )]
+
+        elif name == "get_create_fields":
+            result = await client.get_create_fields(
+                arguments.get("project", ""),
+                issue_type=arguments.get("issue_type"),
+                query=arguments.get("query"),
+                option_query=arguments.get("option_query"))
+            return [TextContent(
+                type="text",
+                text=json.dumps(result, indent=2, ensure_ascii=False)
+            )]
+
+        elif name == "create_issue":
+            result = await client.create_issue(
+                arguments.get("project", ""),
+                issue_type=arguments.get("issue_type", ""),
+                summary=arguments.get("summary", ""),
+                description=arguments.get("description", ""),
+                labels=arguments.get("labels"),
+                fields=arguments.get("fields"))
+            return [TextContent(
+                type="text",
+                text=json.dumps(result, indent=2, ensure_ascii=False)
+            )]
+
+        elif name == "add_attachments":
+            result = await client.add_attachments(
+                arguments["issue_key"],
+                file_paths=arguments.get("file_paths") or [])
             return [TextContent(
                 type="text",
                 text=json.dumps(result, indent=2, ensure_ascii=False)
