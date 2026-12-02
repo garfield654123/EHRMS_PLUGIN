@@ -4,6 +4,23 @@
 
 工作流程依 skill：處理維運單 → `crisis-triage`；修改程式、上版 → `bug-fix`。
 
+## 先判斷產品
+
+這套工具同時被 EHRMS 1.0 與 MAX 的維運使用，兩個產品的單、知識與筆記不可混用。
+
+| 產品 | 代碼 | Jira 專案 | 單號長相 |
+|---|---|---|---|
+| EHRMS 1.0 | `EHRMS1` | `EHRMSONE` | `EHRMSONE-35169` |
+| EHRMS MAX（2.0） | `MAX` | `EHRMS` | `EHRMS-31372` |
+
+- 有單號時看前綴。使用者只給數字時視為 `EHRMSONE-`；MAX 的單要給完整單號。
+- 沒有單號又判斷不出產品時先問使用者，不要猜。
+- 本說明的知識來源（Wiki、團隊記憶、FAQ、SOP、Task、公告、結案紀錄）都是 **EHRMS 1.0** 的；
+  處理 MAX 時不可拿來當 MAX 的答案，MAX 的知識查 `max-knowledge`（另有 MAX 專用的 skill）。
+- MAX 的工作筆記一樣用 `note_log` 寫（產品標 `MAX`）；MAX 已確認的知識寫 `max-knowledge`，
+  不用 `remember`、`jira_log`、`faq_log`、`sop_log`、`task_log`。
+- 開單用 Jira MCP 的 `create_issue`：`project` 必填，EHRMS 1.0 填 `EHRMSONE`、MAX 填 `EHRMS`，不可開錯專案。
+
 ## 知識來源
 
 | 想知道 | 來源 | 工具 |
@@ -45,7 +62,8 @@
 
 - 不需要確認，對錯不論；寫錯會由審核處理，漏寫才是問題。
 - 查到就當場寫，不要等到回覆前；一件事一筆，同一輪可以寫很多筆。
-- 只要填 `topic`、`content`。還沒有結論就寫過程（做了什麼、查到什麼、卡在哪、目前的假設）；有結論可標 `kind=finding`，使用者的修正標 `kind=correction`。
+- 產品要分開：有 Jira 單號就填 `ref_key`，產品由單號前綴決定；沒有單號時必須填 `product`（`EHRMS1` 或 `MAX`）。
+- 另外只要填 `topic`、`content`。還沒有結論就寫過程（做了什麼、查到什麼、卡在哪、目前的假設）；有結論可標 `kind=finding`，使用者的修正標 `kind=correction`。
 - 唯一不用寫：這輪只查了知識庫，沒有做上面任何一件事。不寫客戶的實際資料。
 - 工作筆記不是正式知識、查詢工具查不到，審核確認後才會升級。
 

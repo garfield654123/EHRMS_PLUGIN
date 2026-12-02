@@ -1,5 +1,19 @@
 # ehrms-tools Plugin 使用說明
 
+## 未發版：開單、附件、EHRMS 1.0 與 MAX 分開
+
+| 新增／調整 | 說明 |
+|---|---|
+| `create_issue` | 開單。`project` 必填且沒有預設值：`EHRMSONE`＝EHRMS 1.0、`EHRMS`＝MAX。送出前用 Jira 的開單欄位定義檢查欄位、選項、必填，不通過不建立。呼叫前須先把內容列給使用者確認 |
+| `get_create_fields` | 唯讀。查專案有哪些單別、某單別的必填欄位與選項；`query`／`option_query` 可搜尋欄位與選項（如客戶名稱） |
+| `add_attachments` | 上傳本機檔案為附件，一次最多 10 個、單檔 20 MB；全部檢查通過才上傳。呼叫前須先把檔名列給使用者確認 |
+| `get_issue`、`get_issue_summary` | 回傳多一個 `product`（`EHRMS1`／`MAX`，由單號前綴判斷） |
+| `note_log` | 新增 `product`。有 `ref_key` 時由單號前綴決定；沒有單號時必填，不填會被退回 |
+| 資料表 | `servers/MEMORY/hrms_product_patch.sql`：`HRMS_MEMORY_NOTE`、`HRMS_MEMORY`、`HRMS_JIRA` 加 `PRODUCT` 欄位並回填。**須由有 ALTER 權限的帳號執行**；套用前 `note_log` 照常寫入，只是不記錄產品 |
+| `context.md`、`crisis-triage` | 加上「先判斷產品」：知識來源都是 EHRMS 1.0 的，MAX 查 `max-knowledge`；MAX 已確認的知識不寫 `remember` 等工具 |
+
+尚未做：`remember`、`jira_log` 寫入帶產品；`recall`、`jira_lookup` 依產品過濾；線上知識庫（KB_ONLINE）的 `kb_note`、`kb_search` 同步規則；開單 skill。
+
 EHRMS 開發工具包，整合 **JIRA MCP**、**DB MCP**、**ehrms-memory 團隊共用記憶** 及 **MCP 設定管理 Skill**。
 
 ## 未發版：客製查詢 custom_lookup

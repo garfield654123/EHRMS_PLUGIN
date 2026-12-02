@@ -18,6 +18,7 @@ import server  # noqa: E402
 
 REAL_CREATED_BY = memory_db.created_by
 REAL_INSERT = nc._insert
+REAL_EXECUTE = nc._execute
 
 
 class FakeCursor:
@@ -47,7 +48,8 @@ class NoteLogBase(unittest.TestCase):
 
     def log(self, **kw):
         args = {"kind": "finding", "topic": "颱風假加班時數的進位方式",
-                "content": "颱風假當天的加班時數在 CalcOvertime 以半小時為單位無條件捨去。"}
+                "content": "颱風假當天的加班時數在 CalcOvertime 以半小時為單位無條件捨去。",
+                "product": "EHRMS1"}
         args.update(kw)
         return nc.log_note(**args)
 
@@ -66,7 +68,8 @@ class NoteLogTests(NoteLogBase):
             "CONTENT": "颱風假當天的加班時數在 CalcOvertime 以半小時為單位無條件捨去。",
             "EVIDENCE": "VB/EHRMS/Overtime.cls :: CalcOvertime", "KEYWORDS": "颱風假,加班",
             "ENTRY_PATH": "VB/EHRMS/Overtime.cls", "ENTRY_METHOD": "CalcOvertime", "REF_KEY": "EHRMSONE-35001",
-            "ORIGIN": "chat", "SESSION_ID": nc.SESSION_ID, "CREATED_BY": "ziping.zhou(AI)"})
+            "ORIGIN": "chat", "SESSION_ID": nc.SESSION_ID, "CREATED_BY": "ziping.zhou(AI)",
+            "PRODUCT": "EHRMS1"})
         self.assertEqual(len(nc.SESSION_ID), 32)                 # 欄位是 VARCHAR(36)
 
     def test_correction_with_only_required_fields(self):
@@ -150,7 +153,8 @@ class NoteSqlTests(unittest.TestCase):
                 mock.patch.object(memory_db, "bump_hits"), \
                 mock.patch.object(nc, "_insert", return_value=5), \
                 mock.patch.object(nc.db, "created_by", return_value="ziping.zhou"):
-            nc.log_note("特休時數不足的判斷：筆記獨有", "特休時數不足 筆記獨有字樣甲乙丙丁", keywords="特休,時數不足")
+            nc.log_note("特休時數不足的判斷：筆記獨有", "特休時數不足 筆記獨有字樣甲乙丙丁", keywords="特休,時數不足",
+                        product="EHRMS1")
             found = memory_core.recall("特休時數不足 筆記獨有字樣甲乙丙丁")
         self.assertIn("特休產生批次", found)
         self.assertNotIn("甲乙丙丁", found.split("\n", 1)[1])     # 第一行是查詢敘述本身
@@ -167,7 +171,8 @@ class ServerWiringTests(unittest.TestCase):
         self.assertEqual(tool.inputSchema["required"], ["topic", "content"])
         self.assertEqual(tool.inputSchema["properties"]["kind"]["enum"], ["process", "finding", "correction"])
         self.assertEqual(set(tool.inputSchema["properties"]),
-                         {"kind", "topic", "content", "evidence", "keywords", "entry_path", "entry_method", "ref_key"})
+                         {"kind", "topic", "content", "evidence", "keywords", "entry_path", "entry_method", "ref_key",
+                          "product"})
 
     def test_call_passes_arguments_through(self):
         with mock.patch.object(server.nc, "log_note", return_value="ok") as log:
@@ -175,7 +180,7 @@ class ServerWiringTests(unittest.TestCase):
                 "kind": "correction", "topic": "t", "content": "c", "evidence": "e", "ref_key": "EHRMSONE-1"}))
         self.assertEqual(out, [{"type": "text", "text": "ok"}])
         log.assert_called_once_with("t", "c", kind="correction", evidence="e", keywords="", entry_path="",
-                                    entry_method="", ref_key="EHRMSONE-1")
+                                    entry_method="", ref_key="EHRMSONE-1", product="")
 
     def test_missing_required_arguments_are_rejected_not_crashing(self):
         with mock.patch.object(nc, "_insert", side_effect=AssertionError("不該寫入")):
@@ -206,7 +211,8 @@ class ProcessAndReminderTests(NoteLogBase):
         self.addCleanup(p.stop)
 
     def test_kind_defaults_to_process(self):
-        text = nc.log_note("EHRMSONE-35010 排查過程", "讀了 Leave.cls，還沒看出原因，卡在結轉設定。")
+        text = nc.log_note("EHRMSONE-35010 排查過程", "讀了 Leave.cls，還沒看出原因，卡在結轉設定。",
+                           ref_key="EHRMSONE-35010")
         self.assertIn("過程紀錄", text)
         self.assertEqual((self.rows[0]["NOTE_KIND"], self.rows[0]["EVIDENCE"]), ("process", None))
 
@@ -220,7 +226,7 @@ class ProcessAndReminderTests(NoteLogBase):
             return 77
         with mock.patch.object(nc, "_insert", side_effect=REAL_INSERT), \
                 mock.patch.object(nc, "_execute", side_effect=execute):
-            text = nc.log_note("排查過程", "查了 A，卡在 B")
+            text = nc.log_note("排查過程", "查了 A，卡在 B", product="EHRMS1")
         self.assertIn("note#77", text)
         self.assertEqual([(c["NOTE_KIND"], c["CONTENT"]) for c in calls],
                          [("process", "查了 A，卡在 B"), ("finding", "〔過程紀錄〕查了 A，卡在 B")])
@@ -228,7 +234,7 @@ class ProcessAndReminderTests(NoteLogBase):
     def test_other_insert_errors_are_not_retried(self):
         execute = mock.Mock(side_effect=RuntimeError("connection lost"))
         with mock.patch.object(nc, "_insert", side_effect=REAL_INSERT), mock.patch.object(nc, "_execute", execute):
-            self.assertIn("工作筆記寫入失敗", nc.log_note("排查過程", "查了 A"))
+            self.assertIn("工作筆記寫入失敗", nc.log_note("排查過程", "查了 A", product="EHRMS1"))
         self.assertEqual(execute.call_count, 1)
 
     def test_lookup_results_end_with_counts(self):
@@ -239,7 +245,7 @@ class ProcessAndReminderTests(NoteLogBase):
             self.assertIn("這次對話已查詢 1 次，尚未寫工作筆記", first)
             for token in ("note_log", "不需確認", "對錯不論", "只查知識庫的不用寫"):
                 self.assertIn(token, first)
-            asyncio.run(server.call_tool("note_log", {"topic": "t", "content": "c"}))
+            asyncio.run(server.call_tool("note_log", {"topic": "t", "content": "c", "product": "EHRMS1"}))
             second = asyncio.run(server.call_tool("wiki_lookup", {"query": "特休"}))[0]["text"]
         self.assertIn("已查詢 2 次、已寫 1 筆工作筆記", second)
         self.assertNotIn("尚未寫", second)
@@ -256,6 +262,59 @@ class ProcessAndReminderTests(NoteLogBase):
             out = asyncio.run(server.call_tool("remember", {"kind": "System", "topic": "t", "content": "c"}))
         self.assertEqual(out[0]["text"], "✅ 已記住")
         self.assertFalse({"note_log", "remember", "jira_log", "faq_log", "sop_log", "task_log"} & set(server.LOOKUP_TOOLS))
+
+
+
+class NoteProductTests(NoteLogBase):
+    """EHRMS 1.0 與 MAX 的筆記要分開（servers/MEMORY/product.py）。"""
+
+    def test_product_comes_from_the_ticket_prefix(self):
+        self.assertIn("產品 EHRMS MAX", self.log(product="", ref_key="EHRMS-31372"))
+        self.assertIn("產品 EHRMS 1.0", self.log(product="", ref_key="ehrmsone-35169"))
+        self.assertEqual([r["PRODUCT"] for r in self.rows], ["MAX", "EHRMS1"])
+
+    def test_without_ticket_product_is_required(self):
+        text = self.log(product="")
+        self.assertIn("必須帶 product", text)
+        self.assertIn("先問使用者", text)
+        self.assertEqual(self.rows, [])
+        self.assertIn("note#41", self.log(product="max"))
+        self.assertEqual(self.rows[0]["PRODUCT"], "MAX")
+
+    def test_conflicting_or_unknown_product_is_rejected(self):
+        self.assertIn("不一致", self.log(product="EHRMS1", ref_key="EHRMS-31372"))
+        self.assertIn("只能是", self.log(product="EHRMS"))
+        self.assertEqual(self.rows, [])
+
+    def test_other_project_ticket_still_needs_product(self):
+        self.assertIn("必須帶 product", self.log(product="", ref_key="OTHER-1"))
+        self.assertIn("note#41", self.log(product="MAX", ref_key="OTHER-1"))
+
+
+class NoteProductColumnTests(unittest.TestCase):
+    """補丁套用前後都要能寫入：有 PRODUCT 欄位才寫這一欄。"""
+
+    ROW = {"NOTE_KIND": "finding", "TOPIC": "t", "CONTENT": "c", "ORIGIN": "chat",
+           "SESSION_ID": "s", "CREATED_BY": "x(AI)", "PRODUCT": "MAX"}
+
+    def run_execute(self, has_column):
+        cursor = FakeCursor()
+        conn = mock.Mock()
+        conn.cursor.return_value = cursor
+        with mock.patch.object(nc.db, "_get_conn", return_value=conn), \
+                mock.patch.object(nc.pd, "has_column", return_value=has_column):
+            REAL_EXECUTE(dict(self.ROW))
+        return cursor.calls[0]
+
+    def test_column_present_writes_product(self):
+        sql, params = self.run_execute(True)
+        self.assertIn(",PRODUCT)", sql)
+        self.assertEqual(params[-1], "MAX")
+
+    def test_column_missing_skips_product(self):
+        sql, params = self.run_execute(False)
+        self.assertNotIn("PRODUCT", sql)
+        self.assertEqual(len(params), len(nc.COLUMNS))
 
 
 if __name__ == "__main__":

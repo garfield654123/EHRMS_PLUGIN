@@ -16,6 +16,7 @@ import uuid
 
 import memory_db as db
 import pathnorm
+import product as pd
 
 T = "dbo.HRMS_MEMORY_NOTE"
 KINDS = ("process", "finding", "correction")
@@ -35,10 +36,12 @@ ORIGIN = "chat"
 
 
 def _execute(row):
+    # 產品欄位由 hrms_product_patch.sql 加上；補丁還沒套用時不寫這一欄，筆記照常寫入
+    columns = COLUMNS + (("PRODUCT",) if row.get("PRODUCT") and pd.has_column(T) else ())
     cur = db._get_conn().cursor()
     cur.execute(
-        f"SET NOCOUNT ON; INSERT INTO {T}({','.join(COLUMNS)}) VALUES ({','.join('?' * len(COLUMNS))}); "
-        f"SELECT CAST(SCOPE_IDENTITY() AS INT)", [row.get(c) for c in COLUMNS])
+        f"SET NOCOUNT ON; INSERT INTO {T}({','.join(columns)}) VALUES ({','.join('?' * len(columns))}); "
+        f"SELECT CAST(SCOPE_IDENTITY() AS INT)", [row.get(c) for c in columns])
     return cur.fetchone()[0]
 
 
@@ -55,7 +58,8 @@ def _insert(row):
         return _execute(dict(row, NOTE_KIND="finding", CONTENT=(PROCESS_MARK + row["CONTENT"])[:4000]))
 
 
-def log_note(topic, content, kind="", evidence="", keywords="", entry_path="", entry_method="", ref_key=""):
+def log_note(topic, content, kind="", evidence="", keywords="", entry_path="", entry_method="", ref_key="",
+             product=""):
     a = {k: str(v or "").strip() for k, v in (
         ("kind", kind), ("topic", topic), ("content", content), ("evidence", evidence), ("keywords", keywords),
         ("entry_path", entry_path), ("entry_method", entry_method), ("ref_key", ref_key))}
@@ -72,6 +76,10 @@ def log_note(topic, content, kind="", evidence="", keywords="", entry_path="", e
     for field, limit in LIMITS:
         if len(a[field]) > limit:
             return f"⚠️ {field} 超過 {limit} 字（目前 {len(a[field])} 字），請精簡後再寫入。"
+    # 有單號由前綴決定產品；沒有單號必須明講，避免 EHRMS 1.0 與 MAX 的筆記混在一起
+    note_product, problem = pd.resolve(product, a["ref_key"])
+    if problem:
+        return problem
     if not db.db_enabled():
         return "⚠️ 未設定 MSSQL_* 環境變數，此功能停用。"
 
@@ -82,10 +90,11 @@ def log_note(topic, content, kind="", evidence="", keywords="", entry_path="", e
             "EVIDENCE": a["evidence"] or None, "KEYWORDS": a["keywords"] or None,
             "ENTRY_PATH": a["entry_path"] or None, "ENTRY_METHOD": a["entry_method"] or None,
             "REF_KEY": a["ref_key"] or None, "ORIGIN": ORIGIN, "SESSION_ID": SESSION_ID,
-            "CREATED_BY": created_by})
+            "CREATED_BY": created_by, "PRODUCT": note_product})
     except Exception as e:
         return f"⚠️ 工作筆記寫入失敗：{e}"
-    return (f"📝 已寫入工作筆記 note#{note_id}【{a['topic']}】（{KIND_LABELS[a['kind']]}；記錄者 {created_by}）。"
+    return (f"📝 已寫入工作筆記 note#{note_id}【{a['topic']}】"
+            f"（{KIND_LABELS[a['kind']]}；產品 {pd.NAMES[note_product]}；記錄者 {created_by}）。"
             f"之後每查出一件事就再記一筆。工作筆記不是正式記憶、查詢不會查到，審核確認正確才會升級。")
 
 

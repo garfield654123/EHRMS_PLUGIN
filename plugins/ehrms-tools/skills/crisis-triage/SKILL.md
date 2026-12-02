@@ -7,6 +7,12 @@ description: EHRMS Jira 維運單（Crisis 單）需求分析與處理分流。�
 
 # EHRMS 維運單（Crisis 單）需求分析與處理流程
 
+## 適用產品
+
+本流程處理 **EHRMS 1.0**（Jira 專案 `EHRMSONE`）的維運單。單號是 `EHRMS-` 開頭時是 MAX 的單：
+不套用本流程的知識查詢與寫回，改用 MAX 專用的維運 skill 與 `max-knowledge`；
+只有工作筆記照常用 `note_log` 寫（填 `ref_key`，產品會自動標成 MAX）。
+
 ## 核心規則（最優先）
 
 **EHRMS 是架在客戶端的地端系統，公司內可連的 DB「沒有」客戶資料。**

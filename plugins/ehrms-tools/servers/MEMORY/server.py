@@ -110,6 +110,8 @@ async def list_tools() -> list[Tool]:
                 "沒有結論也能寫；finding=查出來的結論；correction=使用者的修正（evidence 寫使用者的原話）。\n"
                 "唯一不用寫的情況：這輪只查了知識庫（recall、wiki_lookup、jira_lookup、faq_lookup 等），沒有做上面任何一個動作。\n"
                 "不要寫客戶的實際資料（公司名稱、統編、員工姓名、帳號、薪資等），改用一般化的描述。\n"
+                "EHRMS 1.0 與 MAX 的筆記要分開：有 Jira 單號就填 ref_key，產品由單號前綴決定"
+                "（EHRMSONE-＝EHRMS 1.0，EHRMS-＝MAX）；沒有單號時必須填 product，判斷不出產品先問使用者。\n"
                 "工作筆記不是正式記憶，recall 等查詢工具查不到；審核確認正確才會升級成團隊記憶。"
                 "remember 與 jira_log 才需要「結論已確認」，兩者不要混在一起。"
             ),
@@ -127,7 +129,10 @@ async def list_tools() -> list[Tool]:
                     "entry_path": {"type": "string",
                                    "description": "程式入口的 repo 相對路徑，如 VB/EHRMS/xx.cls（可選）"},
                     "entry_method": {"type": "string", "description": "入口函式（可選）"},
-                    "ref_key": {"type": "string", "description": "這次處理的 Jira 單號，如 EHRMSONE-32543；有對應的單才填"},
+                    "ref_key": {"type": "string",
+                                "description": "這次處理的 Jira 單號，如 EHRMSONE-32543（1.0）或 EHRMS-31372（MAX）；有對應的單才填"},
+                    "product": {"type": "string", "enum": ["EHRMS1", "MAX"],
+                                "description": "產品：EHRMS1＝EHRMS 1.0，MAX＝EHRMS MAX。有 ref_key 時可不填；沒有 ref_key 時必填"},
                 },
                 "required": ["topic", "content"],
             },
@@ -464,7 +469,8 @@ async def _dispatch(name: str, arguments: dict) -> list[dict]:
             keywords=arguments.get("keywords", ""),
             entry_path=arguments.get("entry_path", ""),
             entry_method=arguments.get("entry_method", ""),
-            ref_key=arguments.get("ref_key", ""))))
+            ref_key=arguments.get("ref_key", ""),
+            product=arguments.get("product", ""))))
     if name == "jira_lookup":
         return _text(jc.lookup(
             arguments["query"], arguments.get("kind"), arguments.get("top_k", 5)))

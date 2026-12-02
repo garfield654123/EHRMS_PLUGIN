@@ -1,0 +1,81 @@
+/* ============================================================
+   產品欄位補丁（2026-12-02）：EHRMS 1.0 與 MAX 分開
+   ============================================================
+   為什麼：同一套知識庫資料表同時被 EHRMS 1.0 與 MAX 的維運使用，
+   處理 MAX 單時寫的工作筆記也進了 HRMS_MEMORY_NOTE，沒有欄位可以分辨。
+   子平 2026-12-02 決定：MAX 的工作筆記留在同一張表，加 PRODUCT 欄位區分；
+   先加三張表（工作筆記、正式記憶、結案紀錄），FAQ／SOP／Task／公告／Wiki 先不加；
+   已確認的 MAX 知識仍寫 max-knowledge，不寫 HRMS_MEMORY。
+
+   PRODUCT 的值：
+     EHRMS1 = EHRMS 1.0（Jira 專案 EHRMSONE）
+     MAX    = EHRMS MAX（Jira 專案 EHRMS；專案代碼剛好叫 EHRMS，所以 1.0 寫成 EHRMS1）
+     NULL   = 尚未判斷（只會出現在補丁套用前、沒有 Jira 單號的舊工作筆記）
+
+   可重複執行；相容 SQL Server 2008。請由有 ALTER 權限的帳號執行（MCP 帳號沒有）。
+   執行前請先跑最下面的「檢查」查詢，確認筆數符合預期。
+   ============================================================ */
+
+-- ① 工作筆記 HRMS_MEMORY_NOTE
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+               WHERE TABLE_NAME = 'HRMS_MEMORY_NOTE' AND COLUMN_NAME = 'PRODUCT')
+    ALTER TABLE dbo.HRMS_MEMORY_NOTE ADD PRODUCT VARCHAR(10) NULL;
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_HRMSMEMNOTE_PRODUCT')
+    ALTER TABLE dbo.HRMS_MEMORY_NOTE ADD CONSTRAINT CK_HRMSMEMNOTE_PRODUCT
+        CHECK (PRODUCT IS NULL OR PRODUCT IN ('EHRMS1', 'MAX'));
+GO
+-- 有單號的依前綴回填；沒有單號的維持 NULL，要人工判斷（2026-12-02 當時有 33 筆）
+UPDATE dbo.HRMS_MEMORY_NOTE SET PRODUCT = 'EHRMS1'
+ WHERE PRODUCT IS NULL AND REF_KEY LIKE 'EHRMSONE-%';
+UPDATE dbo.HRMS_MEMORY_NOTE SET PRODUCT = 'MAX'
+ WHERE PRODUCT IS NULL AND REF_KEY LIKE 'EHRMS-%';
+GO
+
+-- ② 正式記憶 HRMS_MEMORY
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+               WHERE TABLE_NAME = 'HRMS_MEMORY' AND COLUMN_NAME = 'PRODUCT')
+    ALTER TABLE dbo.HRMS_MEMORY ADD PRODUCT VARCHAR(10) NULL;
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_HRMSMEM_PRODUCT')
+    ALTER TABLE dbo.HRMS_MEMORY ADD CONSTRAINT CK_HRMSMEM_PRODUCT
+        CHECK (PRODUCT IS NULL OR PRODUCT IN ('EHRMS1', 'MAX'));
+GO
+-- 掛 MAX 單號的標成 MAX（2026-12-02 當時有 4 筆），recall 預設不會再回傳它們
+UPDATE dbo.HRMS_MEMORY SET PRODUCT = 'MAX'
+ WHERE PRODUCT IS NULL AND REF_KEY LIKE 'EHRMS-%';
+-- 其餘視為 EHRMS 1.0：這張表原本就是 1.0 的團隊記憶。
+-- 沒有單號的筆數（當時 75 筆）若有 MAX 的內容，請在執行後個別改成 MAX
+UPDATE dbo.HRMS_MEMORY SET PRODUCT = 'EHRMS1'
+ WHERE PRODUCT IS NULL;
+GO
+
+-- ③ 結案紀錄 HRMS_JIRA（單號一定有，全部可以回填）
+IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+               WHERE TABLE_NAME = 'HRMS_JIRA' AND COLUMN_NAME = 'PRODUCT')
+    ALTER TABLE dbo.HRMS_JIRA ADD PRODUCT VARCHAR(10) NULL;
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_HRMSJIRA_PRODUCT')
+    ALTER TABLE dbo.HRMS_JIRA ADD CONSTRAINT CK_HRMSJIRA_PRODUCT
+        CHECK (PRODUCT IS NULL OR PRODUCT IN ('EHRMS1', 'MAX'));
+GO
+UPDATE dbo.HRMS_JIRA SET PRODUCT = 'EHRMS1'
+ WHERE PRODUCT IS NULL AND JIRA_KEY LIKE 'EHRMSONE-%';
+UPDATE dbo.HRMS_JIRA SET PRODUCT = 'MAX'
+ WHERE PRODUCT IS NULL AND JIRA_KEY LIKE 'EHRMS-%';
+GO
+
+/* ── 檢查（執行前後各跑一次）────────────────────────────────
+SELECT 'HRMS_MEMORY_NOTE' AS T,
+       SUM(CASE WHEN REF_KEY LIKE 'EHRMSONE-%' THEN 1 ELSE 0 END) AS EHRMS1_BY_KEY,
+       SUM(CASE WHEN REF_KEY LIKE 'EHRMS-%'    THEN 1 ELSE 0 END) AS MAX_BY_KEY,
+       SUM(CASE WHEN REF_KEY IS NULL OR REF_KEY = '' THEN 1 ELSE 0 END) AS NO_KEY,
+       COUNT(*) AS TOTAL
+  FROM dbo.HRMS_MEMORY_NOTE;
+
+-- 套用後：還沒判斷產品的工作筆記（要人工看內容決定）
+SELECT ID, TOPIC, CREATED_BY, CREATED_AT
+  FROM dbo.HRMS_MEMORY_NOTE
+ WHERE PRODUCT IS NULL
+ ORDER BY ID;
+   ──────────────────────────────────────────────────────── */
