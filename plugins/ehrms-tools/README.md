@@ -16,7 +16,13 @@
 | `recall` | 不回傳產品為 MAX 的記憶（欄位有值看欄位，否則看單號前綴） |
 | `jira_log`、`jira_lookup` | 寫入時產品由單號前綴決定；相似案件只比 EHRMS 1.0 的單，MAX 的紀錄要用完整單號精確查 |
 
-尚未做：線上知識庫（KB_ONLINE）的 `kb_note`、`kb_search` 同步規則；開單 skill。
+| `jira-create`（skill） | EHRMS 1.0 維運單的開單流程：判斷產品、蒐集資訊、查重、列草稿給使用者確認、開單、上傳附件。只處理 `EHRMSONE`；判斷出是 MAX 時停下來 |
+| `memory-curate`、`jira-auto-log`、`crisis-triage` | 補上產品規則：只整理／只處理 EHRMS 1.0；沒有單號的 `note_log` 要帶 `product` |
+
+資料表補丁已於 2026-12-02 在 EHRMS-LAB-DB／EHRDB_MULTI_IE 執行：工作筆記 59 筆 EHRMS1、9 筆 MAX、37 筆沒有單號維持空值待人工判斷；
+正式記憶 273 筆 EHRMS1、4 筆 MAX；結案紀錄 519 筆 EHRMS1、4 筆 MAX。
+
+尚未做：線上知識庫（KB_ONLINE）的 `kb_note`、`kb_search` 同步規則；`jira-create` 尚未用真實信件試跑。
 
 EHRMS 開發工具包，整合 **JIRA MCP**、**DB MCP**、**ehrms-memory 團隊共用記憶** 及 **MCP 設定管理 Skill**。
 
@@ -101,7 +107,7 @@ py -3 -B -m unittest discover -s plugins/ehrms-tools/tests -v
 
 ### 共用技能
 
-crisis-triage、mail-query、weekly-report、test-report、package-files、memory-curate、
+crisis-triage、jira-create、mail-query、weekly-report、test-report、package-files、memory-curate、
 custom-file-analyze、custom-sa-analyze、mcp-config、setup-guide。
 兩個 custom 分析流程仍需 CUSTOM_GIT 與既有 SQL 資料表；Office 轉 PDF 另需本機 Office／pywin32。
 

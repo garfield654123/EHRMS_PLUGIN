@@ -9,6 +9,15 @@ description: 定期對團隊共用記憶表 HRMS_MEMORY 去蕪存菁：合併重
 
 對 `HRMS_MEMORY` 做定期品質維護。**讀**用 ehrms-database 的 `mssql_query`（可看全表含被取代/rejected），**寫**一律用 ehrms-memory 的 `remember`（supersede 機制），**絕對不下 UPDATE/DELETE 改記憶內容**——內容修改權不屬於 MCP 帳號，物理刪除與 rejected 標記只能由 DBA 執行。
 
+## 適用範圍：只整理 EHRMS 1.0 的記憶
+
+`HRMS_MEMORY` 是 EHRMS 1.0 的團隊記憶，`PRODUCT` 欄位標示產品（`EHRMS1`／`MAX`）。
+
+- 只整理 `PRODUCT = 'EHRMS1'` 的記憶；撈資料時加上這個條件。
+- `PRODUCT = 'MAX'` 的是誤寫進來的 MAX 記憶：`recall` 已不會回傳，**不合併、不訂正、不拿來取代別筆**，
+  也不可把它和 1.0 的記憶合併成一筆。列進報告的「MAX 記憶」清單，由使用者決定是否搬到 `max-knowledge`。
+- 帶 `EHRMS-` 單號的 `remember` 會被退回，這是預期行為。
+
 ## 步驟 1：撈全表與統計
 
 ```sql
